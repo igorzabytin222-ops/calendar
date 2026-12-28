@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Календарь мероприятий</title>
+<style>
+  :root {
+    --bg: #0f1115; --surface: #1a1d24; --surface2: #232732;
+    --text: #e6e8ee; --muted: #8b90a0; --accent: #4a9eff;
+    --accent2: #ff6b6b; --border: #2c3140;
+    --shadow: 0 4px 16px rgba(0,0,0,0.35);
+  }
+  body.light {
+    --bg: #f4f6fa; --surface: #ffffff; --surface2: #eef1f7;
+    --text: #1a1d24; --muted: #6b7280; --accent: #2563eb;
+    --accent2: #ef4444; --border: #dde3ee;
+    --shadow: 0 4px 16px rgba(0,0,0,0.08);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .app { max-width: 720px; margin: 0 auto; }
+  .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  .topbar h1 { font-size: 20px; margin: 0; }
+  .icon-btn {
+    background: var(--surface); border: 1px solid var(--border);
+    color: var(--text); width: 40px; height: 40px; border-radius: 10px;
+    font-size: 18px; cursor: pointer; display: flex; align-items: center; justify-content: center;
+  }
+  .calendar-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 16px; padding: 16px; box-shadow: var(--shadow);
+  }
+  .month-nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .month-title { font-size: 17px; font-weight: 700; color: var(--accent); }
+  .weekdays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-bottom: 4px; }
+  .weekday { text-align: center; font-size: 12px; color: var(--muted); padding: 4px 0; font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+  .day {
+    aspect-ratio: 1; background: var(--surface2); border-radius: 10px; padding: 6px;
+    font-size: 13px; position: relative; display: flex; flex-direction: column; align-items: center;
+  }
+  .day.empty { background: transparent; }
+  .day.today { background: var(--accent); color: #fff; font-weight: 700; }
+  .day.has-event { border: 1.5px solid var(--accent); }
+  .day .dot { width: 6px; height: 6px; background: var(--accent2); border-radius: 50%; margin-top: auto; }
+  .day.today .dot { background: #fff; }
+  .events-section { margin-top: 20px; }
+  .events-section h2 { font-size: 15px; color: var(--muted); margin: 0 0 10px; text-transform: uppercase; font-weight: 700; }
+  .event-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-left: 4px solid var(--accent); border-radius: 12px;
+    padding: 12px 14px; margin-bottom: 10px; box-shadow: var(--shadow);
+  }
+  .event-title { font-size: 15px; font-weight: 700; margin-bottom: 6px; }
+  .event-meta { font-size: 13px; color: var(--muted); margin-top: 3px; }
+  .empty-state { color: var(--muted); font-size: 13px; padding: 20px 0; text-align: center; }
+  .loader { color: var(--muted); font-size: 13px; padding: 20px 0; text-align: center; }
+  .error { color: var(--accent2); font-size: 13px; padding: 20px 0; text-align: center; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="topbar">
+    <h1>📅 Календарь мероприятий</h1>
+    <button class="icon-btn" id="themeBtn" title="Сменить тему">🌙</button>
+  </div>
+  <div class="calendar-card">
+    <div class="month-nav">
+      <button class="icon-btn" id="prevBtn">‹</button>
+      <div class="month-title" id="monthTitle"></div>
+      <button class="icon-btn" id="nextBtn">›</button>
+    </div>
+    <div class="weekdays">
+      <div class="weekday">Пн</div><div class="weekday">Вт</div><div class="weekday">Ср</div>
+      <div class="weekday">Чт</div><div class="weekday">Пт</div><div class="weekday">Сб</div><div class="weekday">Вс</div>
+    </div>
+    <div class="grid" id="calendarGrid"></div>
+  </div>
+  <div class="events-section">
+    <h2>Ближайшие мероприятия</h2>
+    <div id="eventsList" class="loader">Загрузка...</div>
+  </div>
+</div>
+
+<script>
+const RAW_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vT1faYfBMZ9boBSlETGp5yjPy4gtWPtEwmM_LTJW5XhReCWmjfOebPRDF0B8yIuK7LQPH0LC7Jv4sPj/pub?output=csv";
+
+const PROXIES = [
+  u => "https://api.allorigins.win/raw?url=" + encodeURIComponent(u),
+  u => "https://corsproxy.io/?" + encodeURIComponent(u),
+  u => "https://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(u)
+];
+
+let events = [];
+let currentDate = new Date();
+const COLUMN_LABELS = ["📅 Дата", "🕒 Время", "📌 Название", "📍 Место", "📝 Примечание", "🔖 Доп. 1", "🔖 Доп. 2", "🔖 Доп. 3", "🔖 Доп. 4", "🔖 Доп. 5"];
+
+function formatDate(d) {
+  return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
+}
+
+function parseCSV(text) {
+  const rows = []; let row = [], field = "", inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') { if (text[i+1] === '"') { field += '"'; i++; } else inQuotes = false; }
+      else field += ch;
+    } else {
+      if (ch === '"') inQuotes = true;
+      else if (ch === ",") { row.push(field); field = ""; }
+      else if (ch === "\n") { row.push(field); field = ""; rows.push(row); row = []; }
+      else if (ch !== "\r") field += ch;
+    }
+  }
+  if (field !== "" || row.length) { row.push(field); rows.push(row); }
+  return rows;
+}
+
+async function fetchCSV() {
+  for (const proxy of PROXIES) {
+    try {
+      const res = await fetch(proxy(RAW_CSV_URL));
+      if (!res.ok) continue;
+      const text = await res.text();
+      if (text && text.includes(",")) return text;
+    } catch (e) {}
+  }
+  throw new Error("Не удалось загрузить данные");
+}
+
+async function loadEvents() {
+  try {
+    const text = await fetchCSV();
+    const rows = parseCSV(text);
+    events = rows.slice(1).filter(r => r.length >= 3 && r[0] && r[0].trim()).map(r => {
+      const base = {
+        date: (r[0]||"").trim(), time: (r[1]||"").trim(), title: (r[2]||"").trim(),
+        place: (r[3]||"").trim(), note: (r[4]||"").trim(), extras: []
+      };
+      for (let i = 5; i < 10; i++) { const v = (r[i]||"").trim(); if (v) base.extras.push({ index: i, value: v }); }
+      return base;
+    });
+  } catch (e) {
+    events = [];
+    document.getElementById("eventsList").innerHTML = '<div class="error">Не удалось загрузить данные. Проверьте публикацию таблицы.</div>';
+  }
+  renderCalendar();
+  if (!document.getElementById("eventsList").innerHTML.includes("error")) renderEvents();
+}
+
+function renderCalendar() {
+  const year = currentDate.getFullYear(), month = currentDate.getMonth();
+  const monthNames = ["Январь","Февраль","Март","Апрель","Май","Июнь","Июль","Август","Сентябрь","Октябрь","Ноябрь","Декабрь"];
+  document.getElementById("monthTitle").textContent = monthNames[month] + " " + year;
+  const firstDay = new Date(year, month, 1), lastDay = new Date(year, month+1, 0);
+  const startWeekday = (firstDay.getDay()+6)%7, totalDays = lastDay.getDate();
+  const todayStr = formatDate(new Date()), grid = document.getElementById("calendarGrid");
+  grid.innerHTML = "";
+  for (let i = 0; i < startWeekday; i++) grid.innerHTML += '<div class="day empty"></div>';
+  for (let d = 1; d <= totalDays; d++) {
+    const dateStr = formatDate(new Date(year, month, d));
+    const hasEvent = events.some(e => e.date === dateStr);
+    const isToday = dateStr === todayStr;
+    grid.innerHTML += '<div class="day '+(isToday?"today":"")+' '+(hasEvent?"has-event":"")+'"><span>'+d+'</span>'+(hasEvent?'<span class="dot"></span>':'')+'</div>';
+  }
+}
+
+function renderEvents() {
+  const today = new Date(); today.setHours(0,0,0,0);
+  const upcoming = events.map(e => ({...e, _d: new Date(e.date)})).filter(e => !isNaN(e._d) && e._d >= today).sort((a,b) => a._d - b._d);
+  const list = document.getElementById("eventsList");
+  if (upcoming.length === 0) { list.innerHTML = '<div class="empty-state">Пока нет запланированных мероприятий</div>'; return; }
+  list.innerHTML = upcoming.map(e => {
+    let html = '<div class="event-card"><div class="event-title">'+e.title+'</div>' +
+      '<div class="event-meta">'+COLUMN_LABELS[0]+' '+e.date+' '+(e.time||"")+'</div>' +
+      '<div class="event-meta">'+COLUMN_LABELS[3]+' '+(e.place||"Не указано")+'</div>' +
+      (e.note ? '<div class="event-meta">'+COLUMN_LABELS[4]+' '+e.note+'</div>' : '');
+    e.extras.forEach(item => { html += '<div class="event-meta">'+(COLUMN_LABELS[item.index]||"🔖")+' '+item.value+'</div>'; });
+    return html + '</div>';
+  }).join("");
+}
+
+document.getElementById("prevBtn").addEventListener("click", () => { currentDate.setMonth(currentDate.getMonth()-1); renderCalendar(); });
+document.getElementById("nextBtn").addEventListener("click", () => { currentDate.setMonth(currentDate.getMonth()+1); renderCalendar(); });
+document.getElementById("themeBtn").addEventListener("click", () => {
+  document.body.classList.toggle("light");
+  document.getElementById("themeBtn").textContent = document.body.classList.contains("light") ? "☀️" : "🌙";
+});
+
+// Сначала рисуем календарь (даже без данных), потом пытаемся загрузить CSV
+renderCalendar();
+loadEvents();
+</script>
+</body>
+</html>
